@@ -1,0 +1,37 @@
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+
+# The settings file is created here rather than shipped in the package: a
+# shipped copy would make every upgrade drop a stray /etc/config/dnstt-opkg next
+# to the settings the panel has since written.
+#
+#   enabled    1 to run the client
+#   transport  doh | dot | udp
+#   resolver   doh: https URL; dot: host:port; udp: host[:port], or absent to
+#              use the DNS server of the upstream (WAN) network
+#   domain     DNS zone delegated to your dnstt-server
+#   pubkey     server public key, 64 hex digits (dnstt-server -gen-key)
+#   port       local TCP port that forwards into the tunnel
+#   lan        0: listen on 127.0.0.1 only; 1: listen on the LAN address
+[ -s /etc/config/dnstt ] || cat >/etc/config/dnstt <<'CONFIG'
+config dnstt 'main'
+	option enabled '0'
+	option transport 'doh'
+	option resolver 'https://cloudflare-dns.com/dns-query'
+	option port '7000'
+	option lan '0'
+CONFIG
+
+# Start on boot. Whether a client actually runs is decided by `option enabled`,
+# which the panel controls.
+/etc/init.d/dnstt enable 2>/dev/null
+
+# The "dnstt" rpc object is a Lua script that oui-httpd loads INSIDE nginx and
+# caches per worker for the worker's lifetime. After an upgrade the workers
+# would keep running the old module, so recycle them.
+if command -v nginx >/dev/null 2>&1; then
+	nginx -s reload 2>/dev/null
+fi
+
+/etc/init.d/dnstt restart 2>/dev/null
+exit 0

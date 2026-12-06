@@ -1,0 +1,20 @@
+--- a/dnstt-client/main.go
++++ b/dnstt-client/main.go
+@@ -219,6 +219,17 @@
+ 	}
+ 	defer sess.Close()
+ 
++	// A dnstt-client process carries exactly one session. Once that session
++	// is closed (smux keepalive timeout after an outage, or a transport
++	// error) every later connection would fail with "closed pipe" while the
++	// process keeps running. Close the listener instead, so that Accept
++	// fails, run returns, and the process exits; a supervisor (procd) then
++	// starts a fresh client with a fresh session.
++	go func() {
++		<-sess.CloseChan()
++		ln.Close()
++	}()
++
+ 	for {
+ 		local, err := ln.Accept()
+ 		if err != nil {

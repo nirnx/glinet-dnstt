@@ -1,0 +1,9 @@
+Package: gl-sdk4-dnstt
+Version: 1.0.0-1
+Depends: libc, libuci-lua, dnstt-client
+Source: glinet-dnstt
+SourceName: gl-sdk4-dnstt
+Section: base
+Architecture: all
+Installed-Size: @INSTALLED_SIZE@
+Description:  dnstt DNS tunnel client backend for the GL.iNet panel (uci config, procd service, rpc object)

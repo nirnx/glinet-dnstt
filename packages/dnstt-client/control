@@ -1,0 +1,9 @@
+Package: dnstt-client
+Version: 1.20260501.0-1
+Depends: libc, ca-bundle
+Source: https://www.bamsoftware.com/software/dnstt/
+SourceName: dnstt-client
+Section: net
+Architecture: @ARCH@
+Installed-Size: @INSTALLED_SIZE@
+Description:  dnstt DNS tunnel client (DoH, DoT and plain UDP). Upstream release built with one patch: the client exits when its session dies, so procd can restart it.

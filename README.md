@@ -1,0 +1,148 @@
+# glinet-dnstt
+
+An opkg feed that puts a [dnstt](https://www.bamsoftware.com/software/dnstt/) DNS
+tunnel client on a GL.iNet router (firmware 4.x) and gives it a page in the admin
+panel: **Applications → DNSTT**.
+
+dnstt carries TCP inside DNS queries (DNS over HTTPS, DNS over TLS or plain UDP)
+to a dnstt server you run yourself. It is slow, but it gets out of networks
+where DNS is the only thing that does.
+
+## Install
+
+On the router, over SSH:
+
+```sh
+curl -fsSL https://nirnx.github.io/glinet-dnstt/setup.sh -o /tmp/setup.sh
+sh /tmp/setup.sh
+```
+
+`setup.sh` adds the feed for the router's architecture and installs three
+packages. `sh /tmp/setup.sh --dry-run` only prints what it would do. Reload the
+panel afterwards; the page is under **Applications → DNSTT**.
+
+By hand, for `aarch64_cortex-a53` (see `opkg print-architecture`):
+
+```sh
+echo 'src/gz gldnstt https://nirnx.github.io/glinet-dnstt/aarch64_cortex-a53' >> /etc/opkg/customfeeds.conf
+opkg update --force-signature
+opkg install --force-signature dnstt-client gl-sdk4-dnstt gl-sdk4-ui-dnsttview
+```
+
+The feed is not signed; `--force-signature` is for firmwares whose opkg checks
+signatures and is harmless on the others.
+
+Updates arrive like any other package: `opkg update`, then
+`opkg upgrade dnstt-client gl-sdk4-dnstt gl-sdk4-ui-dnsttview`.
+
+## Settings
+
+| Field | Meaning |
+|---|---|
+| Enable | Run the client, now and on every boot. |
+| Transport | DNS over HTTPS, DNS over TLS, or plain DNS over UDP. |
+| Resolver | DoH: an `https://` URL. DoT: `host:port`. UDP: `host[:port]`, or **empty** to use the DNS server the upstream network handed out, which is the resolver a captive network still answers. |
+| Tunnel domain | The DNS zone delegated to your dnstt server, e.g. `t.example.com`. |
+| Server public key | The 64 hex digits from `dnstt-server -gen-key`. |
+| Local port | TCP port on the router that leads into the tunnel (1024 or higher). |
+| Allow LAN access | Off: the port listens on `127.0.0.1` only. On: it listens on the router's LAN address, so devices on the LAN can use it. The stock firewall keeps it closed to the WAN and to the guest network either way. |
+
+The page also shows whether the client is running, the resolver it actually
+uses, and its recent log lines. The settings live in `/etc/config/dnstt`.
+
+## What you get on the local port
+
+One TCP port. Every connection to it comes out on the server side at the single
+address `dnstt-server` was told to forward to. What that is is your choice when
+you start the server:
+
+- an SSH daemon: `ssh -p 7000 user@192.168.8.1` logs in to the server through
+  the tunnel, and `ssh -D` on top of that gives you a SOCKS proxy;
+- a SOCKS proxy: point a browser or system proxy at `192.168.8.1:7000`.
+
+This package does not route the LAN's traffic into the tunnel by itself.
+
+## Server side
+
+You need a server with a public IP address and a domain you control. In short
+(the [dnstt documentation](https://www.bamsoftware.com/software/dnstt/) has the
+details):
+
+1. DNS: an `A` record `tns.example.com` for the server, and an `NS` record
+   delegating `t.example.com` to `tns.example.com`.
+2. On the server:
+
+   ```sh
+   dnstt-server -gen-key -privkey-file server.key -pubkey-file server.pub
+   dnstt-server -udp :5300 -privkey-file server.key t.example.com 127.0.0.1:22
+   ```
+
+   and redirect UDP port 53 to 5300.
+3. In the panel: tunnel domain `t.example.com`, public key from `server.pub`.
+
+## Packages
+
+| Package | Architecture | Contents |
+|---|---|---|
+| `dnstt-client` | per router | `/usr/bin/dnstt-client`, a static Go binary |
+| `gl-sdk4-dnstt` | all | procd service `/etc/init.d/dnstt`, the panel's rpc object, default settings |
+| `gl-sdk4-ui-dnsttview` | all | the panel page and its menu entry |
+
+The service runs the client as user `nobody` and restarts it whenever it exits.
+All files are listed in `/lib/upgrade/keep.d`, so they survive a firmware
+upgrade that keeps settings.
+
+### One change to dnstt-client
+
+The binary is the upstream release named in
+[`packages/dnstt-client/control`](packages/dnstt-client/control), fetched through
+the Go module proxy, with one patch:
+[`patches/0001-dnstt-client-exit-when-session-closes.patch`](patches/0001-dnstt-client-exit-when-session-closes.patch).
+
+A dnstt-client process carries a single session. When that session times out
+(two to four minutes without an answer, for instance after the uplink or the
+server was gone for a while) upstream keeps running and fails every new
+connection. With the patch the client exits instead and procd starts a fresh
+one, so the tunnel comes back on its own.
+
+## Build
+
+```sh
+tools/build.sh        # -> _site/, the feed as it is published
+```
+
+Needs `go`, `python3` and `patch`; no OpenWrt SDK. The GitHub workflow runs the
+same script and publishes `_site/` on GitHub Pages on every push to `main`.
+
+To add a router architecture, add a line to `TARGETS` in `tools/build.sh` and
+link the new directory from `index.html`.
+
+## Status
+
+Checked on a GL-MT3600BE (Beryl 7), firmware 4.9.2, `aarch64_cortex-a53`:
+
+- install through `setup.sh`, upgrade and removal;
+- the panel page: saving, validation messages, restart, enable and disable;
+- a tunnel in plain-UDP mode against a dnstt-server on the LAN, with and
+  without LAN access, the client running as `nobody`;
+- the client coming back by itself after the server had been gone.
+
+DoH and DoT were only checked as far as the client starting and talking to the
+resolver without TLS errors, not with a real delegated domain behind it. Other
+routers and architectures are untested.
+
+## Uninstall
+
+```sh
+opkg remove gl-sdk4-ui-dnsttview gl-sdk4-dnstt dnstt-client
+sed -i '/^src\/gz gldnstt /d' /etc/opkg/customfeeds.conf
+rm -f /etc/config/dnstt        # your settings, kept by opkg remove
+```
+
+## Credits
+
+- [dnstt](https://www.bamsoftware.com/software/dnstt/) by David Fifield, public
+  domain (CC0).
+- The idea of a GL.iNet panel plug-in served from a GitHub Pages opkg feed, and
+  the notes on how the panel loads views and rpc objects, come from
+  [DigitalCyberSoft/glinet-sshkeymanagement](https://github.com/DigitalCyberSoft/glinet-sshkeymanagement).

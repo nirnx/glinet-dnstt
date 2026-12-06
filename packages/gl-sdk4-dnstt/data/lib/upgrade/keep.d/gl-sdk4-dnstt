@@ -1,0 +1,6 @@
+/etc/config/dnstt
+/etc/init.d/dnstt
+/etc/rc.d/S99dnstt
+/etc/rc.d/K10dnstt
+/usr/lib/oui-httpd/rpc/dnstt
+/usr/share/gl-validator.d/dnstt.lua

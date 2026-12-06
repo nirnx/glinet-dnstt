@@ -1,0 +1,9 @@
+Package: gl-sdk4-ui-dnsttview
+Version: 1.0.0-1
+Depends: libc, gl-sdk4-dnstt, gl-sdk4-ui-core
+Source: glinet-dnstt
+SourceName: gl-sdk4-ui-dnsttview
+Section: base
+Architecture: all
+Installed-Size: @INSTALLED_SIZE@
+Description:  dnstt DNS tunnel client page for the GL.iNet panel (Applications -> DNSTT)

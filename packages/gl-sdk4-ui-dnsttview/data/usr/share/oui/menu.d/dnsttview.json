@@ -1,0 +1,12 @@
+{
+    "index": 107,
+    "view": "dnsttview",
+    "title": "DNSTT",
+    "level": 2,
+    "parent": "applications",
+    "parent_icon": "application",
+    "parent_index": 55,
+    "show_mode": [
+        "router"
+    ]
+}

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>glinet-dnstt</title>
+<style>
+  body{font:16px/1.55 system-ui,sans-serif;max-width:820px;margin:2rem auto;padding:0 1rem;color:#1b1f23;background:#fff}
+  h1{margin-bottom:.2rem} .sub{color:#57606a;margin-top:0}
+  code,pre{font-family:ui-monospace,Menlo,Consolas,monospace}
+  pre{background:#f6f8fa;padding:12px 14px;border-radius:8px;overflow:auto}
+  a{color:#0969da} .note{color:#57606a;font-size:14px}
+</style>
+</head>
+<body>
+<h1>glinet-dnstt</h1>
+<p class="sub">An opkg feed that adds a <a href="https://www.bamsoftware.com/software/dnstt/">dnstt</a>
+DNS tunnel client, with its own page in the admin panel, to GL.iNet routers (firmware 4.x).</p>
+
+<p><a href="https://github.com/nirnx/glinet-dnstt">Source and documentation on GitHub</a></p>
+
+<h2>Install</h2>
+<p>On the router, over SSH:</p>
+<pre>curl -fsSL https://nirnx.github.io/glinet-dnstt/setup.sh -o /tmp/setup.sh
+sh /tmp/setup.sh</pre>
+<p>Then reload the panel and open <b>Applications &rarr; DNSTT</b>.</p>
+
+<h2>Feeds</h2>
+<p>One directory per opkg architecture (<code>opkg print-architecture</code>):</p>
+<ul>
+  <li><a href="aarch64_cortex-a53/Packages"><code>aarch64_cortex-a53</code></a></li>
+</ul>
+<p class="note">The feed is not signed. Where opkg checks signatures, pass
+<code>--force-signature</code> to <code>opkg update</code> and <code>opkg install</code>;
+<code>setup.sh</code> does.</p>
+</body>
+</html>
