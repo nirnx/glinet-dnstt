@@ -126,15 +126,20 @@ link the new directory from `index.html`.
 
 Checked on a GL-MT3600BE (Beryl 7), firmware 4.9.2, `aarch64_cortex-a53`:
 
-- install through `setup.sh`, upgrade and removal;
+- install through `setup.sh`, upgrade from the feed (settings kept, nginx left
+  alone) and removal;
 - the panel page: saving, validation messages, restart, enable and disable;
 - a tunnel in plain-UDP mode against a dnstt-server on the LAN, with and
   without LAN access, the client running as `nobody`;
-- the client coming back by itself after the server had been gone.
+- the client coming back by itself after the server had been gone, and a
+  client started while the server was unreachable connecting once it appeared;
+- memory: the client took about 5 MB when idle and stayed under 12 MB while
+  moving data.
 
-DoH and DoT were only checked as far as the client starting and talking to the
-resolver without TLS errors, not with a real delegated domain behind it. Other
-routers and architectures are untested.
+DoH and DoT were only checked as far as the client starting and querying a
+public resolver without logging an error, not with a real delegated domain
+behind it. Not checked at all: a reboot with the tunnel enabled, a firmware
+upgrade, other routers and architectures.
 
 ## Uninstall
 
