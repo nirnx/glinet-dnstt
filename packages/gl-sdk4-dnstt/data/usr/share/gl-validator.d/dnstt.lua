@@ -5,7 +5,7 @@
 --
 -- A value refused here only earns the panel's generic "illegal parameter"
 -- toast, so this gate is deliberately loose (printable ASCII, no control
--- characters): /usr/lib/oui-httpd/rpc/dnstt validates each value strictly and
+-- characters): /usr/share/dnstt/rpc.lua validates each value strictly and
 -- answers with a message that says what is wrong.
 local printable = "^[%w%p ]*$"
 

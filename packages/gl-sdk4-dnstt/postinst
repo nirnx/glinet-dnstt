@@ -26,12 +26,5 @@ CONFIG
 # which the panel controls.
 /etc/init.d/dnstt enable 2>/dev/null
 
-# The "dnstt" rpc object is a Lua script that oui-httpd loads INSIDE nginx and
-# caches per worker for the worker's lifetime. After an upgrade the workers
-# would keep running the old module, so recycle them.
-if command -v nginx >/dev/null 2>&1; then
-	nginx -s reload 2>/dev/null
-fi
-
 /etc/init.d/dnstt restart 2>/dev/null
 exit 0

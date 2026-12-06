@@ -89,8 +89,13 @@ details):
 | `gl-sdk4-ui-dnsttview` | all | the panel page and its menu entry |
 
 The service runs the client as user `nobody` and restarts it whenever it exits.
-All files are listed in `/lib/upgrade/keep.d`, so they survive a firmware
-upgrade that keeps settings.
+All files are listed in `/lib/upgrade/keep.d`, so that a firmware upgrade that
+keeps settings keeps them too.
+
+Installing or upgrading does not reload or restart nginx. The panel caches an
+rpc object for as long as an nginx worker lives, so the object this package
+registers is a small stub that runs the actual code from
+`/usr/share/dnstt/rpc.lua` on every call; an upgrade takes effect at once.
 
 ### One change to dnstt-client
 

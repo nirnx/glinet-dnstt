@@ -16,8 +16,8 @@ A package directory holds:
 
 An .ipk as OpenWrt's opkg reads it is a gzipped tar of three members:
 ./debian-binary, ./data.tar.gz and ./control.tar.gz. Every archive is written
-with fixed owner, order and (given SOURCE_DATE_EPOCH) timestamps, so the same
-input gives the same bytes.
+with fixed owner, order and (given SOURCE_DATE_EPOCH) timestamps, so rebuilding
+the same input on the same machine gives the same bytes.
 """
 import argparse
 import gzip
