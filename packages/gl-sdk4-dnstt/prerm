@@ -2,4 +2,6 @@
 [ -n "$IPKG_INSTROOT" ] && exit 0
 /etc/init.d/dnstt stop 2>/dev/null
 /etc/init.d/dnstt disable 2>/dev/null
+# the postinst puts it back on a reinstall
+uci -q delete firewall.dnstt && uci -q commit firewall
 exit 0

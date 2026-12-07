@@ -37,6 +37,18 @@ if ! grep -q '^dnstt:' /etc/passwd; then
 	grep -q '^dnstt:' /etc/shadow 2>/dev/null || echo 'dnstt:x:0:0:99999:7:::' >>/etc/shadow
 fi
 
+# Let the firewall put the "Tailscale through the tunnel" chains back after it
+# restarts; see the file for why.
+if [ "$(uci -q get firewall.dnstt.path)" != /usr/share/dnstt/firewall.include ]; then
+	uci -q batch <<'UCI'
+set firewall.dnstt=include
+set firewall.dnstt.type='script'
+set firewall.dnstt.path='/usr/share/dnstt/firewall.include'
+set firewall.dnstt.reload='1'
+commit firewall
+UCI
+fi
+
 # Start on boot. Whether a client actually runs is decided by `option enabled`,
 # which the panel controls.
 /etc/init.d/dnstt enable 2>/dev/null

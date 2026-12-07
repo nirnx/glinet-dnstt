@@ -109,10 +109,29 @@ removes them when it stops:
   at priority 5200). Without that an exit node would route the tunnel into the
   tailnet that depends on it.
 
+A firewall restart, which the panel's own Tailscale page causes, removes every
+chain. The package registers a firewall include (`firewall.dnstt` in
+`/etc/config/firewall`) through which the service puts its chains back about a
+second later.
+
 The control server's name and port are read from Tailscale when you save, and
 its IPv4 address is looked up once, then kept; switch the option off and on to
 look it up again. On a network that still passes UDP, Tailscale keeps sending
 data peer to peer; only its control and relay connections use the tunnel.
+
+Devices behind the router reach the tailnet, and the internet through an exit
+node, only if the router hides them behind its own tailnet address. Switch on
+**IP Masquerading** on the panel's Tailscale page, which offers it when you
+pick an exit node, or advertise the LAN subnet and approve that route on the
+control server.
+
+The link is narrow, and the background traffic of a single laptop fills it. For
+a shell alone, leave the exit node off and hop through the router, which keeps
+everything else the laptop sends out of the tunnel:
+
+```sh
+ssh -J root@192.168.8.1 user@host-in-the-tailnet
+```
 
 Expect it to be slow. Measured on the router below, downloading through the
 tailnet with everything but DNS blocked: about 10 kB/s through the upstream
@@ -176,10 +195,11 @@ Checked on a GL-MT3600BE (Beryl 7), firmware 4.9.2, `aarch64_cortex-a53`:
   client started while the server was unreachable connecting once it appeared;
 - memory: the client took about 5 MB when idle and stayed under 12 MB while
   moving data;
-- Tailscale through the tunnel against a Headscale server, with Tailscale's
-  direct paths blocked: control and relay connections, traffic to tailnet
-  peers, and internet access through an exit node; the rules surviving a
-  firewall reload.
+- Tailscale through the tunnel against a Headscale server, with the router's
+  WAN passing nothing but DNS to the network's resolver: Tailscale switched on
+  and an exit node picked through the panel's own backend, SSH logins from a
+  LAN device through two exit nodes and through `ssh -J` with no exit node,
+  and the rules coming back after the firewall restarts the panel causes.
 
 DoH and DoT were only checked as far as the client starting and querying a
 public resolver without logging an error, not with a real delegated domain

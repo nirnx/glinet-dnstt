@@ -4,4 +4,5 @@
 /etc/rc.d/K10dnstt
 /usr/lib/oui-httpd/rpc/dnstt
 /usr/share/dnstt/rpc.lua
+/usr/share/dnstt/firewall.include
 /usr/share/gl-validator.d/dnstt.lua
