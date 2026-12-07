@@ -46,6 +46,7 @@ Updates arrive like any other package: `opkg update`, then
 | Server public key | The 64 hex digits from `dnstt-server -gen-key`. |
 | Local port | TCP port on the router that leads into the tunnel (1024 or higher). |
 | Allow LAN access | Off: the port listens on `127.0.0.1` only. On: it listens on the router's LAN address, so devices on the LAN can use it. The stock firewall keeps it closed to the WAN and to the guest network either way. |
+| Tailscale through the tunnel | Shown when the router has Tailscale. Sends the router's own Tailscale through the tunnel; see [below](#tailscale-through-the-tunnel). |
 
 The page also shows whether the client is running, the resolver it actually
 uses, and its recent log lines. The settings live in `/etc/config/dnstt`.
@@ -80,6 +81,45 @@ details):
    and redirect UDP port 53 to 5300.
 3. In the panel: tunnel domain `t.example.com`, public key from `server.pub`.
 
+## Tailscale through the tunnel
+
+If the router also runs Tailscale against a control server of your own
+(Headscale) whose built-in DERP relay is the tailnet's only relay, the tunnel
+can carry Tailscale itself. Everything behind the router then keeps using the
+tailnet, subnet routes and exit node included, on a network that lets nothing
+but DNS out, and no device needs a proxy setting.
+
+Tailscale needs to reach one place for this, the control server's HTTPS port,
+and one place is what a dnstt tunnel has:
+
+1. Run `dnstt-server` on the machine that serves the control server and let it
+   forward there, for example to `127.0.0.1:443`. Nothing new is exposed: that
+   port is public already and only talks to registered nodes.
+2. In the panel switch on **Tailscale through the tunnel** and apply.
+
+While the tunnel is enabled the service then keeps three things in place, and
+removes them when it stops:
+
+- connections the router itself opens to the control server are handed to the
+  local tunnel port (`nat` table, chain `dnstt_ts`);
+- direct connections to it, the plain-HTTP port included, are refused, so
+  Tailscale takes the tunnel at once instead of waiting for a timeout
+  (`filter` table, chain `dnstt_ts`);
+- the tunnel client's own packets always use the main routing table (`ip rule`
+  at priority 5200). Without that an exit node would route the tunnel into the
+  tailnet that depends on it.
+
+The control server's name and port are read from Tailscale when you save, and
+its IPv4 address is looked up once, then kept; switch the option off and on to
+look it up again. On a network that still passes UDP, Tailscale keeps sending
+data peer to peer; only its control and relay connections use the tunnel.
+
+Expect it to be slow. Measured on the router below, downloading through the
+tailnet with everything but DNS blocked: about 10 kB/s through the upstream
+network's resolver, 14 kB/s through DoH, and 125 to 165 kB/s with the resolver
+set to the dnstt server itself (plain DNS, `server-address:53`), which works
+wherever DNS to arbitrary servers is let through.
+
 ## Packages
 
 | Package | Architecture | Contents |
@@ -88,7 +128,8 @@ details):
 | `gl-sdk4-dnstt` | all | procd service `/etc/init.d/dnstt`, the panel's rpc object, default settings |
 | `gl-sdk4-ui-dnsttview` | all | the panel page and its menu entry |
 
-The service runs the client as user `nobody` and restarts it whenever it exits.
+The service runs the client as an unprivileged user of its own, `dnstt`, which
+the package creates, and restarts it whenever it exits.
 All files are listed in `/lib/upgrade/keep.d`, so that a firmware upgrade that
 keeps settings keeps them too.
 
@@ -130,11 +171,15 @@ Checked on a GL-MT3600BE (Beryl 7), firmware 4.9.2, `aarch64_cortex-a53`:
   alone) and removal;
 - the panel page: saving, validation messages, restart, enable and disable;
 - a tunnel in plain-UDP mode against a dnstt-server on the LAN, with and
-  without LAN access, the client running as `nobody`;
+  without LAN access, the client running as an unprivileged user;
 - the client coming back by itself after the server had been gone, and a
   client started while the server was unreachable connecting once it appeared;
 - memory: the client took about 5 MB when idle and stayed under 12 MB while
-  moving data.
+  moving data;
+- Tailscale through the tunnel against a Headscale server, with Tailscale's
+  direct paths blocked: control and relay connections, traffic to tailnet
+  peers, and internet access through an exit node; the rules surviving a
+  firewall reload.
 
 DoH and DoT were only checked as far as the client starting and querying a
 public resolver without logging an error, not with a real delegated domain
@@ -148,6 +193,9 @@ opkg remove gl-sdk4-ui-dnsttview gl-sdk4-dnstt dnstt-client
 sed -i '/^src\/gz gldnstt /d' /etc/opkg/customfeeds.conf
 rm -f /etc/config/dnstt        # your settings, kept by opkg remove
 ```
+
+The `dnstt` user and group the package created stay in `/etc/passwd` and
+`/etc/group`; they are harmless and can be deleted by hand.
 
 ## Credits
 

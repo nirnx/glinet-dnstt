@@ -1,5 +1,5 @@
 Package: gl-sdk4-ui-dnsttview
-Version: 1.0.0-1
+Version: 1.1.0-1
 Depends: libc, gl-sdk4-dnstt, gl-sdk4-ui-core
 Source: glinet-dnstt
 SourceName: gl-sdk4-ui-dnsttview

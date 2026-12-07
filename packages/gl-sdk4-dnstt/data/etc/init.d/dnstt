@@ -8,8 +8,91 @@ USE_PROCD=1
 
 PROG=/usr/bin/dnstt-client
 
+# "Tailscale through the tunnel": our own chain in the nat and filter tables,
+# and a policy-routing rule placed just ahead of Tailscale's own (5210 and up).
+TS_CHAIN=dnstt_ts
+TS_RULE_PRIO=5200
+# What is applied right now, so that the log reports changes and not every
+# reload (there is one for each interface event).
+TS_STATE=/var/run/dnstt.tailscale
+
 log() {
 	logger -t dnstt "$*"
+}
+
+# The client has a user of its own (created by the package's postinst) so that
+# the exceptions below can name exactly this one process.
+run_user() {
+	if id -u dnstt >/dev/null 2>&1; then echo dnstt; else echo nobody; fi
+}
+
+ts_clear() {
+	local table
+
+	for table in nat filter; do
+		iptables -w -t $table -D OUTPUT -j $TS_CHAIN 2>/dev/null
+		iptables -w -t $table -F $TS_CHAIN 2>/dev/null
+		iptables -w -t $table -X $TS_CHAIN 2>/dev/null
+	done
+	while ip rule del priority $TS_RULE_PRIO 2>/dev/null; do :; done
+}
+
+# Make this router's Tailscale client reach its control server (and the DERP
+# relay built into it) through the tunnel and no other way. The dnstt server is
+# expected to forward to that control server's HTTPS port, so a connection to
+# the local tunnel port is a connection to the control server.
+#
+#   nat     connections the router itself opens to the control server are
+#           handed to the local tunnel port instead;
+#   filter  whatever would still go there directly is refused: connections
+#           opened before these rules existed, and the plain-HTTP port that
+#           Tailscale tries first. A refusal makes Tailscale retry at once,
+#           and the retry takes the tunnel;
+#   rule    the client's own packets always use the main routing table. With
+#           an exit node in use they would otherwise be routed into Tailscale,
+#           which itself depends on the tunnel.
+#
+# The addresses were looked up when the setting was saved (see rpc.lua), so
+# nothing here needs DNS, which may not work yet when the router boots.
+ts_apply() {
+	local listen="$1" port="$2" user="$3"
+	local ts_port addrs addr uid ok=1
+
+	config_get ts_port main ts_port 443
+	config_get addrs main ts_addr
+	[ -n "$addrs" ] || {
+		log "Tailscale through the tunnel: no control server address stored, save the settings again"
+		return 0
+	}
+	uid="$(id -u "$user")"
+
+	iptables -w -t nat -N $TS_CHAIN || ok=0
+	iptables -w -t filter -N $TS_CHAIN || ok=0
+	for addr in $addrs; do
+		iptables -w -t nat -A $TS_CHAIN -p tcp -d "$addr" --dport "$ts_port" \
+			-m owner ! --uid-owner "$uid" \
+			-j DNAT --to-destination "$listen:$port" || ok=0
+		iptables -w -t filter -A $TS_CHAIN -p tcp -d "$addr" \
+			-m multiport --dports "80,$ts_port" \
+			-m owner ! --uid-owner "$uid" \
+			-j REJECT --reject-with tcp-reset || ok=0
+	done
+	iptables -w -t nat -I OUTPUT 1 -j $TS_CHAIN || ok=0
+	iptables -w -t filter -I OUTPUT 1 -j $TS_CHAIN || ok=0
+	# `nobody` is shared with other daemons, so no routing exception for it
+	[ "$user" = nobody ] ||
+		ip rule add uidrange "$uid-$uid" lookup main priority $TS_RULE_PRIO || ok=0
+
+	if [ "$ok" = 1 ]; then
+		TS_APPLIED="$addrs port $ts_port via $listen:$port"
+		[ "$(cat $TS_STATE 2>/dev/null)" = "$TS_APPLIED" ] ||
+			log "Tailscale through the tunnel: on ($TS_APPLIED)"
+		echo "$TS_APPLIED" >$TS_STATE
+	else
+		# half a set of rules is worse than none: leave Tailscale alone
+		ts_clear
+		log "Tailscale through the tunnel: could not install the rules, left off"
+	fi
 }
 
 # The first DNS server of the upstream network: the one belonging to the
@@ -33,8 +116,28 @@ upstream_dns() {
 	esac
 }
 
+# Called when the rules are gone and stay gone.
+ts_off() {
+	[ -f $TS_STATE ] || return 0
+	rm -f $TS_STATE
+	log "Tailscale through the tunnel: off"
+}
+
 start_service() {
-	local enabled transport resolver domain pubkey port lan listen
+	local rc
+
+	# start from a clean slate on every start and reload; the rules come back
+	# only if the client is actually started
+	ts_clear
+	TS_APPLIED=
+	start_client
+	rc=$?
+	[ -n "$TS_APPLIED" ] || ts_off
+	return $rc
+}
+
+start_client() {
+	local enabled transport resolver domain pubkey port lan listen tailscale user
 
 	config_load dnstt
 	config_get_bool enabled main enabled 0
@@ -86,16 +189,27 @@ start_service() {
 		[ -n "$listen" ] || listen=127.0.0.1
 	fi
 
+	user="$(run_user)"
+
 	procd_open_instance
 	procd_set_param command "$PROG" "-$transport" "$resolver" \
 		-pubkey "$pubkey" "$domain" "$listen:$port"
 	# No privileges needed: the port is unprivileged and the key is public.
-	procd_set_param user nobody
+	procd_set_param user "$user"
 	# The client exits when its session dies; always start a new one.
 	procd_set_param respawn 3600 10 0
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance
+
+	config_get_bool tailscale main tailscale 0
+	[ "$tailscale" = 1 ] && ts_apply "$listen" "$port" "$user"
+	return 0
+}
+
+stop_service() {
+	ts_clear
+	ts_off
 }
 
 service_triggers() {

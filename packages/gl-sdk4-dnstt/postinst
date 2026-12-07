@@ -13,6 +13,9 @@
 #   pubkey     server public key, 64 hex digits (dnstt-server -gen-key)
 #   port       local TCP port that forwards into the tunnel
 #   lan        0: listen on 127.0.0.1 only; 1: listen on the LAN address
+#   tailscale  1: this router's Tailscale client reaches its control server
+#              only through the tunnel; the panel then also stores where that
+#              server is (ts_host, ts_port, ts_addr)
 [ -s /etc/config/dnstt ] || cat >/etc/config/dnstt <<'CONFIG'
 config dnstt 'main'
 	option enabled '0'
@@ -21,6 +24,18 @@ config dnstt 'main'
 	option port '7000'
 	option lan '0'
 CONFIG
+
+# A user of its own for the client. The init script's "Tailscale through the
+# tunnel" mode makes firewall and routing exceptions for the client's traffic;
+# with a dedicated user they cover this one process and nothing else.
+if ! grep -q '^dnstt:' /etc/passwd; then
+	id=472
+	while grep -q -e "^[^:]*:[^:]*:$id:" /etc/passwd /etc/group; do id=$((id + 1)); done
+	grep -q '^dnstt:' /etc/group || echo "dnstt:x:$id:" >>/etc/group
+	gid="$(awk -F: '$1 == "dnstt" { print $3 }' /etc/group)"
+	echo "dnstt:x:$id:$gid:dnstt:/var/run/dnstt:/bin/false" >>/etc/passwd
+	grep -q '^dnstt:' /etc/shadow 2>/dev/null || echo 'dnstt:x:0:0:99999:7:::' >>/etc/shadow
+fi
 
 # Start on boot. Whether a client actually runs is decided by `option enabled`,
 # which the panel controls.

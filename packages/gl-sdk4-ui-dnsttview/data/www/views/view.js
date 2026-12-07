@@ -71,7 +71,8 @@ module.exports = (function () {
       domain: "",
       pubkey: "",
       port: "7000",
-      lan: false
+      lan: false,
+      tailscale: false
     };
   }
 
@@ -84,7 +85,9 @@ module.exports = (function () {
         saved: "", // snapshot of the settings as stored on the router
         active: false, // whether the stored settings have the client enabled
         installed: true,
-        status: { running: false, listen: "", resolver: "", log: [] },
+        tsInstalled: false, // Tailscale is present on the router
+        tsHost: "", // its control server, as found when the setting was saved
+        status: { running: false, listen: "", resolver: "", tsActive: false, log: [] },
         busy: false,
         timer: null,
         gone: false
@@ -128,7 +131,8 @@ module.exports = (function () {
           f.domain.trim(),
           f.pubkey.trim(),
           String(f.port).trim(),
-          f.lan
+          f.lan,
+          f.tailscale
         ]);
       },
 
@@ -138,6 +142,8 @@ module.exports = (function () {
           function (r) {
             if (!r || r.err_msg) return;
             t.installed = r.installed !== false;
+            t.tsInstalled = !!r.ts_installed;
+            t.tsHost = r.ts_host || "";
             t.active = !!r.enabled;
             t.form = {
               enabled: !!r.enabled,
@@ -146,7 +152,8 @@ module.exports = (function () {
               domain: r.domain || "",
               pubkey: r.pubkey || "",
               port: String(r.port || 7000),
-              lan: !!r.lan
+              lan: !!r.lan,
+              tailscale: !!r.tailscale
             };
             t.saved = t.snapshot();
           },
@@ -165,6 +172,7 @@ module.exports = (function () {
                 running: !!r.running,
                 listen: r.listen || "",
                 resolver: r.resolver || "",
+                tsActive: !!r.ts_active,
                 log: r.log || []
               };
             },
@@ -200,7 +208,8 @@ module.exports = (function () {
             domain: f.domain.trim(),
             pubkey: f.pubkey.trim(),
             port: /^\d+$/.test(port) ? Number(port) : 0,
-            lan: f.lan
+            lan: f.lan,
+            tailscale: f.tailscale
           },
           20000
         )
@@ -304,6 +313,7 @@ module.exports = (function () {
       } else if (s.running) {
         statusClass = "is-success";
         statusText = t.tr("status_running", { listen: s.listen, resolver: s.resolver });
+        if (s.tsActive) statusText += " " + t.tr("status_tailscale", { host: t.tsHost });
       } else if (t.active) {
         statusClass = "is-warning";
         statusText = t.tr("status_failed");
@@ -355,7 +365,9 @@ module.exports = (function () {
                 input("pubkey", "", { staticClass: "dnstt-mono", attrs: { maxlength: 64 } })
               ),
               row("port", null, input("port", "7000", { attrs: { maxlength: 5 } })),
-              row("lan", "lan_tip", toggle("lan"))
+              row("lan", "lan_tip", toggle("lan")),
+              // only offered where there is a Tailscale to send through the tunnel
+              t.tsInstalled || f.tailscale ? row("tailscale", "tailscale_tip", toggle("tailscale")) : null
             ]),
             h("div", { staticClass: "dnstt-btns" }, [
               h(

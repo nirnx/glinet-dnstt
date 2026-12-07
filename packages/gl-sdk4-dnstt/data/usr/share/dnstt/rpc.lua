@@ -3,6 +3,7 @@
 -- for every call, inside an nginx worker, so `ngx` and the oui modules are there.
 
 local uci = require "uci"
+local cjson = require "cjson"
 local ubus = require "oui.ubus"
 local fs = require "oui.fs"
 
@@ -12,6 +13,10 @@ local CONFIG = "dnstt"
 local SECTION = "main"
 local INIT = "/etc/init.d/dnstt"
 local PROG = "/usr/bin/dnstt-client"
+local TAILSCALE = "/usr/sbin/tailscale"
+local RESOLVEIP = "/usr/bin/resolveip"
+local IPTABLES = "/usr/sbin/iptables"
+local TS_CHAIN = "dnstt_ts" -- the init script's chain for Tailscale mode
 local LOG_LINES = 40
 
 -- dnstt needs at least 80 bytes of payload per query name; a zone longer than
@@ -96,7 +101,78 @@ local function read_config(c)
         pubkey = c:get(CONFIG, SECTION, "pubkey") or "",
         port = tonumber(c:get(CONFIG, SECTION, "port")) or 7000,
         lan = c:get(CONFIG, SECTION, "lan") == "1",
+        tailscale = c:get(CONFIG, SECTION, "tailscale") == "1",
+        ts_host = c:get(CONFIG, SECTION, "ts_host") or "",
     }
+end
+
+local function json_decode(text)
+    local ok, value = pcall(cjson.decode, text)
+    return ok and type(value) == "table" and value or nil
+end
+
+-- Where this router's Tailscale client finds its control server, for the
+-- "Tailscale through the tunnel" mode: host, port and current IPv4 addresses.
+-- The mode can only work when that one server is all Tailscale needs to reach,
+-- which is the case for a self-hosted control server (Headscale) whose built-in
+-- DERP relay is the only relay of the tailnet. Returns nil and a message when
+-- it is not.
+--
+-- `known` is what an earlier save stored. Its addresses are kept for as long
+-- as the host is the same: the moment this mode is needed is typically on a
+-- network that answers DNS badly or not at all, and that must neither block
+-- saving nor replace good addresses with a captive portal's. Switching the
+-- mode off and on again looks the addresses up afresh.
+local function tailscale_control(known)
+    if not fs.access(TAILSCALE) then
+        return nil, "Tailscale is not installed on this router"
+    end
+
+    local prefs = json_decode(exec({ TAILSCALE, "debug", "prefs" }, true))
+    local url = prefs and prefs.ControlURL
+    if type(url) ~= "string" or url == "" then
+        return nil, "could not read Tailscale's settings; is Tailscale enabled?"
+    end
+    local authority = url:match("^https://([^/?#]+)")
+    local hp = authority and hostport(authority, "443")
+    if not hp or hp:sub(1, 1) == "[" then
+        return nil, "Tailscale's control server has to be an https:// host name, found " .. url
+    end
+    local host, port = hp:match("^(.+):(%d+)$")
+    host = host:lower()
+    if host:match("%.tailscale%.com$") then
+        return nil, "this needs a self-hosted control server (Headscale); " ..
+            "Tailscale's own service uses relays the tunnel cannot reach"
+    end
+
+    -- every relay of the tailnet has to be that same server
+    local map = json_decode(exec({ TAILSCALE, "debug", "derp-map" }, true))
+    for _, region in pairs(map and type(map.Regions) == "table" and map.Regions or {}) do
+        for _, node in ipairs(type(region) == "table" and type(region.Nodes) == "table" and region.Nodes or {}) do
+            local relay = tostring(node.HostName or ""):lower()
+            local relay_port = tonumber(node.DERPPort) or 443
+            if relay ~= host or relay_port ~= tonumber(port) then
+                return nil, "the tailnet also uses the relay " .. relay .. ":" .. relay_port ..
+                    ", which the tunnel to " .. host .. ":" .. port .. " cannot reach"
+            end
+        end
+    end
+
+    local addrs = {}
+    if known and known.host == host and known.port == port and #known.addrs > 0 then
+        addrs = known.addrs
+    elseif host:match("^%d+%.%d+%.%d+%.%d+$") then
+        addrs[1] = host
+    else
+        for addr in exec({ RESOLVEIP, "-4", "-t", "5", host }, true):gmatch("%d+%.%d+%.%d+%.%d+") do
+            addrs[#addrs + 1] = addr
+        end
+    end
+    if #addrs == 0 then
+        return nil, "could not look up the address of " .. host
+    end
+
+    return { host = host, port = port, addrs = addrs }
 end
 
 -- Lines the service wrote to the system log, oldest first: the init script
@@ -132,11 +208,15 @@ end
     @out string   pubkey       Server public key (64 hex digits)
     @out number   port         Local TCP port forwarded into the tunnel
     @out bool     lan          Listen on the LAN address instead of 127.0.0.1
+    @out bool     tailscale    Send this router's Tailscale through the tunnel
+    @out string   ts_host      Tailscale control server found when that was saved
     @out bool     installed    Whether the dnstt-client binary is present
+    @out bool     ts_installed Whether Tailscale is present on the router
 --]]
 function M.get_config()
     local cfg = read_config(uci.cursor())
     cfg.installed = fs.access(PROG) and true or false
+    cfg.ts_installed = fs.access(TAILSCALE) and true or false
     return cfg
 end
 
@@ -152,6 +232,7 @@ end
     @in  string   pubkey
     @in  number   port
     @in  bool     lan
+    @in  bool     ?tailscale
 
     @out number   ?err_code    -1: a value was rejected
     @out string   ?err_msg     Which one, and why
@@ -161,9 +242,11 @@ function M.set_config(params)
 
     if type(params.enabled) ~= "boolean" then return fail("invalid enabled") end
     if params.lan ~= nil and type(params.lan) ~= "boolean" then return fail("invalid lan") end
+    if params.tailscale ~= nil and type(params.tailscale) ~= "boolean" then return fail("invalid tailscale") end
 
     local enabled = params.enabled
     local lan = params.lan and true or false
+    local tailscale = params.tailscale and true or false
     local transport = trim(params.transport)
     local resolver = trim(params.resolver)
     local domain = trim(params.domain):lower():gsub("%.$", "")
@@ -211,7 +294,31 @@ function M.set_config(params)
         return fail("local port must be between 1024 and 65535")
     end
 
+    -- Looked up now, while saving, so that a problem is reported to the person
+    -- at the panel and the service never has to ask Tailscale or DNS itself.
     local c = uci.cursor()
+    local was_tailscale = c:get(CONFIG, SECTION, "tailscale") == "1"
+
+    local control
+    if tailscale then
+        local known
+        if was_tailscale then
+            local addrs = c:get(CONFIG, SECTION, "ts_addr")
+            known = {
+                host = c:get(CONFIG, SECTION, "ts_host") or "",
+                port = c:get(CONFIG, SECTION, "ts_port") or "",
+                addrs = type(addrs) == "table" and addrs or { addrs },
+            }
+        end
+        local err
+        control, err = tailscale_control(known)
+        -- Tailscale not answering right now is no reason to lose a working setup
+        if not control and known and known.host ~= "" and #known.addrs > 0 then
+            control = known
+        end
+        if not control then return fail("Tailscale through the tunnel: " .. err) end
+    end
+
     if not c:get(CONFIG, SECTION) then
         c:set(CONFIG, SECTION, "dnstt")
     end
@@ -230,11 +337,21 @@ function M.set_config(params)
     store("pubkey", pubkey)
     store("port", tostring(port))
     store("lan", lan and "1" or "0")
+    store("tailscale", tailscale and "1" or "0")
+    store("ts_host", control and control.host or "")
+    store("ts_port", control and control.port or "")
+    if control then
+        c:set(CONFIG, SECTION, "ts_addr", control.addrs)
+    else
+        c:delete(CONFIG, SECTION, "ts_addr")
+    end
     c:commit(CONFIG)
 
     -- procd compares the new command line with the running one: it restarts
     -- the client if anything changed and stops it if it is now disabled.
-    exec({ INIT, "reload" })
+    -- Leaving Tailscale mode needs a real restart: Tailscale's connections
+    -- that already run through the tunnel only end when the client does.
+    exec({ INIT, (was_tailscale and not tailscale) and "restart" or "reload" })
 
     return { ok = true }
 end
@@ -248,6 +365,7 @@ end
     @out number   ?pid
     @out string   ?listen      Local address the client accepts connections on
     @out string   ?resolver    Resolver in use (the detected one in udp auto mode)
+    @out bool     ts_active    Tailscale is being sent through the tunnel right now
     @out array    log          Recent log lines, oldest first
 --]]
 function M.get_status()
@@ -264,6 +382,13 @@ function M.get_status()
             status.resolver = cmd[3]
             status.listen = cmd[#cmd]
         end
+    end
+
+    -- the init script's nat chain exists exactly while Tailscale mode is applied
+    status.ts_active = false
+    if status.running and uci.cursor():get(CONFIG, SECTION, "tailscale") == "1" then
+        local rules = exec({ IPTABLES, "-w", "-t", "nat", "-S", TS_CHAIN }, true)
+        status.ts_active = rules:find("DNAT", 1, true) ~= nil
     end
 
     status.log = read_log()

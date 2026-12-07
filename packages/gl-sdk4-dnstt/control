@@ -1,5 +1,5 @@
 Package: gl-sdk4-dnstt
-Version: 1.0.1-1
+Version: 1.1.0-1
 Depends: libc, libuci-lua, dnstt-client
 Source: glinet-dnstt
 SourceName: gl-sdk4-dnstt
