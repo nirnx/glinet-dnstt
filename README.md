@@ -199,12 +199,15 @@ Checked on a GL-MT3600BE (Beryl 7), firmware 4.9.2, `aarch64_cortex-a53`:
   WAN passing nothing but DNS to the network's resolver: Tailscale switched on
   and an exit node picked through the panel's own backend, SSH logins from a
   LAN device through two exit nodes and through `ssh -J` with no exit node,
-  and the rules coming back after the firewall restarts the panel causes.
+  and the rules coming back after the firewall restarts the panel causes;
+- a reboot, with the tunnel off and with the tunnel and Tailscale on: in the
+  second case the client, the rules and Tailscale's connection through the
+  tunnel were all back by the time the boot sequence had finished.
 
-DoH and DoT were only checked as far as the client starting and querying a
-public resolver without logging an error, not with a real delegated domain
-behind it. Not checked at all: a reboot with the tunnel enabled, a firmware
-upgrade, other routers and architectures.
+DoH was also run against a public resolver with a real delegated domain behind
+it. DoT was only checked as far as the client starting and querying a public
+resolver without logging an error. Not checked at all: a network with a real
+captive portal, a firmware upgrade, other routers and architectures.
 
 ## Uninstall
 
